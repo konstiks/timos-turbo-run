@@ -106,6 +106,15 @@ ol.best .empty { justify-content: center; color: var(--muted); }
 @keyframes barkFront { 0%,100% { transform: translateX(-50%) scale(1); } 30% { transform: translateX(-50%) scale(1.12,.9); } 60% { transform: translateX(-50%) translateY(-10%) scale(.95,1.1); } }
 .hero-side.bark { animation: bark .5s ease-out !important; }
 @keyframes trot { 0% { transform: translateY(0) rotate(-1deg); } 100% { transform: translateY(-4px) rotate(1deg); } }
+.intro { gap: 10px; }
+.intro-vet { position: relative; display: flex; justify-content: center; padding-top: 26px; }
+.intro-img { height: min(30vh, 200px); image-rendering: auto; animation: vetWalk .5s steps(2) infinite alternate; }
+@keyframes vetWalk { from { transform: translateY(0) rotate(-2deg); } to { transform: translateY(-4px) rotate(2deg); } }
+.intro-say { position: absolute; top: 0; left: 50%; transform: translateX(-60%); background: #fff; color: #111; border: 3px solid #000; border-radius: 8px;
+  padding: 6px 8px; font-size: 9px; white-space: nowrap; box-shadow: 2px 2px 0 #000; }
+.intro-txt { text-align: center; }
+.intro-txt b { color: var(--accent); }
+.intro-txt.big { font-size: 12px; color: var(--ink); line-height: 1.6; }
 #tut { position: absolute; left: 50%; bottom: max(8%, env(safe-area-inset-bottom)); transform: translateX(-50%); width: min(92vw, 420px); text-align: center;
   background: #000c; border: 3px solid var(--accent); border-radius: 12px; padding: 14px 12px; pointer-events: none; display: flex; flex-direction: column; gap: 8px; align-items: center; }
 .tut-txt { font-size: 13px; line-height: 1.6; }

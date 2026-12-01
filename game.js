@@ -500,6 +500,7 @@ const KEYMAP = { ArrowUp: 'up', KeyW: 'up', Space: 'up', ArrowDown: 'down', KeyS
 window.addEventListener('keydown', e => {
   audioUnlock();
   if (document.activeElement && document.activeElement.tagName === 'INPUT') return;
+  if (state === 'intro' && (e.code === 'Enter' || e.code === 'Space')) { introGo(); e.preventDefault(); return; }
   if (e.code === 'KeyP' || e.code === 'Escape') { if (state === 'play') pauseGame(); else if (state === 'paused') resumeGame(); e.preventDefault(); return; }
   if ((e.code === 'Enter' || e.code === 'Space') && state === 'menu' && !$('scrMenu').classList.contains('hidden')) { startGame(); e.preventDefault(); return; }
   const d = KEYMAP[e.code];
@@ -787,6 +788,36 @@ function clipNear(pts) {
 }
 
 let floorQ = [], objQ = [], pitQ = [];
+// Gelände-Silhouette: was hinter einer Hügelkuppe liegt, wird unterhalb der Kuppe abgeschnitten
+let sil = [], silF = [], silY = [];
+function silPoint(seg, a) {
+  const w = segWorld(seg, a, 0), p = toCam(w[0], elev(seg, a), w[1]);
+  if (p[2] < CAM_BACK + 0.4) return; // nur Gelände vor Timo zählt
+  const sx = C.ox + p[0] / p[2] * focal;
+  if (sx < -W * 0.3 || sx > W * 1.3) return;
+  sil.push([p[2], C.oy - p[1] / p[2] * focal]);
+}
+function buildSil() {
+  sil.sort((a, b) => a[0] - b[0]);
+  silF = []; silY = []; let m = Infinity;
+  for (const [f, y] of sil) { m = Math.min(m, y); silF.push(f); silY.push(m); }
+}
+function clipYFor(f) { // höchste Geländekante vor Tiefe f
+  let lo = 0, hi = silF.length - 1, r = -1; const lim = f - 1.0;
+  while (lo <= hi) { const mid = (lo + hi) >> 1; if (silF[mid] < lim) { r = mid; lo = mid + 1; } else hi = mid - 1; }
+  return r < 0 ? Infinity : silY[r];
+}
+function drawClipped(q) {
+  const cy = q.f !== undefined ? clipYFor(q.f) : Infinity;
+  let bottom;
+  if (q.img) bottom = q.y + q.h; else { bottom = -Infinity; for (const p of q.sp) bottom = Math.max(bottom, p[1]); }
+  if (cy >= bottom - 0.5) { if (q.img) drawSprite(q); else drawPoly(q); return; }
+  const top = q.img ? q.y : Math.min(...q.sp.map(p => p[1]));
+  if (cy <= top) return;
+  ctx.save(); ctx.beginPath(); ctx.rect(-50, -50, W + 100, cy + 50); ctx.clip();
+  if (q.img) drawSprite(q); else drawPoly(q);
+  ctx.restore();
+}
 function fogT(f, theme) { return clamp((f - 18) / (VIEW - 18), 0, 1); }
 // Viereck in Segment-Koordinaten: Punkte [a,b,y]
 function quad(seg, pts, color, list, depthBias) {
@@ -804,7 +835,7 @@ function quad(seg, pts, color, list, depthBias) {
   for (const p of sp) { minx = Math.min(minx, p[0]); maxx = Math.max(maxx, p[0]); }
   if (maxx < -20 || minx > W + 20) return;
   const fog = seg.theme.fog;
-  list.push({ d: Math.hypot(fc, rc, yc) + (depthBias || 0), sp, col: rgb(color, fog, fogT(Math.max(fc, 0))) });
+  list.push({ d: Math.hypot(fc, rc, yc) + (depthBias || 0), f: fmin, sp, col: rgb(color, fog, fogT(Math.max(fc, 0))) });
 }
 function drawPoly(q) {
   ctx.fillStyle = q.col;
@@ -838,7 +869,7 @@ function spriteW(x, z, y, h, img, list, opts, fog) {
   const sh = h * sc, sw = sh * img.width / img.height * ((opts && opts.sx) || 1);
   const sx = C.ox + p[0] * sc - sw / 2, sy = C.oy - p[1] * sc - sh;
   if (sx > W || sx + sw < 0) return;
-  list.push({ d: Math.hypot(p[0], p[1], p[2]) + ((opts && opts.bias) || 0), img, x: sx, y: sy, w: sw, h: sh, fog: fog ? fogT(p[2]) : 0, fogC: fog, flip: opts && opts.flip, alpha: opts && opts.alpha });
+  list.push({ d: Math.hypot(p[0], p[1], p[2]) + ((opts && opts.bias) || 0), f: p[2], img, x: sx, y: sy, w: sw, h: sh, fog: fog ? fogT(p[2]) : 0, fogC: fog, flip: opts && opts.flip, alpha: opts && opts.alpha });
 }
 function drawSprite(s) {
   ctx.save();
@@ -868,6 +899,7 @@ function renderSeg(seg, isPrev, isExit) {
     if (a1 <= a0) continue;
     if (Math.abs(a0 - cl.a) > VIEW + 10 && Math.abs(a1 - cl.a) > VIEW + 10) continue;
     const idx = Math.floor((a + seg.startDist) / step);
+    if (!isPrev) { silPoint(seg, a0); silPoint(seg, (a0 + a1) / 2); }
     if (T.key === 'park') {
       quad(seg, [[a0, -HW, 0], [a1, -HW, 0], [a1, HW, 0], [a0, HW, 0]], fl[idx & 1], floorQ);
     } else if (T.key === 'amt') {
@@ -893,7 +925,7 @@ function renderSeg(seg, isPrev, isExit) {
     if (o.type !== 'gap' && o.type !== 'narrow') continue;
     // Was hinter Timo liegt, wird nicht mehr gezeichnet (sonst große braune Flächen vor der Kamera)
     if (isPrev) continue;
-    const cutA = seg === run.cur ? run.pa - 0.6 : -Infinity;
+    const cutA = -Infinity; // Löcher bleiben stehen, auch wenn Timo vorbei ist
     if (o.a1 <= cutA) continue;
     const A0 = Math.max(o.a0, cutA), A1 = o.a1;
     const segsB = o.type === 'gap' ? [[-HW, HW]] : (o.side < 0 ? [[-HW + LANE + 0.05, HW]] : [[-HW, HW - LANE - 0.05]]);
@@ -1145,7 +1177,7 @@ function render() {
   const r = run;
   const T = r.cur.theme;
   drawBackground(r.prev && r.pa < HW + 2 ? r.prev.theme : T);
-  floorQ = []; objQ = []; pitQ = [];
+  floorQ = []; objQ = []; pitQ = []; sil = [];
   r.firstSeg = r.firstSeg || r.cur;
   if (r.prev) renderSeg(r.prev, true, false);
   renderSeg(r.cur, false, false);
@@ -1154,10 +1186,11 @@ function render() {
     renderSeg(n, false, true);
     if (n.next) for (const k2 in n.next) renderSeg(n.next[k2], false, true);
   }
+  buildSil();
   floorQ.sort((a, b) => b.d - a.d);
   for (const q of floorQ) drawPoly(q);
   pitQ.sort((a, b) => b.d - a.d);
-  for (const q of pitQ) drawPoly(q);
+  for (const q of pitQ) drawClipped(q);
   // Schatten
   const sp = toCamSeg(r.cur, r.pa, r.pb, 0);
   if (sp[2] > NEAR && r.deathCause !== 'fall') {
@@ -1188,7 +1221,7 @@ function render() {
   for (const q of r.parts) spriteW(q.x, q.z, q.y + (q.gy || 0), q.s, SPR[q.spr], objQ, { alpha: clamp(q.t, 0, 1) });
 
   objQ.sort((a, b) => b.d - a.d);
-  for (const q of objQ) { if (q.img) drawSprite(q); else drawPoly(q); }
+  for (const q of objQ) drawClipped(q);
 
   // Effekte um Timo
   const tp = toCamSeg(r.cur, r.pa, r.pb, r.py + 0.5);
@@ -1344,7 +1377,7 @@ function renderMenuBg(dt) {
 
 // ---------- HUD & Bildschirme ----------
 const $ = id => document.getElementById(id);
-const screens = ['scrMenu', 'scrHelp', 'scrShop', 'scrBest', 'scrPause', 'scrOver'];
+const screens = ['scrMenu', 'scrHelp', 'scrShop', 'scrBest', 'scrPause', 'scrOver', 'scrIntro'];
 let screenStack = [];
 function show(id) { screens.forEach(s => $(s).classList.toggle('hidden', s !== id)); }
 function hideAll() { screens.forEach(s => $(s).classList.add('hidden')); }
@@ -1377,8 +1410,14 @@ function startGame(forceTut) {
   hideAll();
   $('hud').classList.remove('hidden');
   lastEffKey = '#';
-  if (tut) showBanner('Kurzes Tutorial', 'So steuerst du Timo'); else showBanner('Level 1: ' + THEMES[0].name, 'Lauf, Timo, lauf!');
   $('tut').classList.add('hidden');
+  if (tut) { state = 'intro'; show('scrIntro'); } // erst Dr. Spritz vorstellen
+  else showBanner('Level 1: ' + THEMES[0].name, 'Lauf, Timo, lauf!');
+}
+function introGo() {
+  if (state !== 'intro') return;
+  hideAll(); state = 'play'; last = performance.now();
+  showBanner('Kurzes Tutorial', 'So steuerst du Timo');
 }
 function finishTutorial() {
   save.tutDone = true; persist();
@@ -1521,6 +1560,7 @@ function paintCanvases(root) {
 function openMenu() { music.stop(); $('mKK').textContent = save.kk; $('btnSound').textContent = 'Ton: ' + (save.mute ? 'aus' : 'an'); $('btnTilt').textContent = 'Kippen: ' + (save.tilt ? 'an' : 'aus'); $('btnTilt').classList.toggle('hidden', !isTouch); show('scrMenu'); }
 
 $('btnStart').onclick = () => startGame();
+$('btnIntroGo').onclick = () => introGo();
 $('btnAgain').onclick = () => startGame();
 $('btnTut').onclick = () => startGame(true);
 $('btnTilt').onclick = () => { save.tilt = !save.tilt; persist(); if (save.tilt) requestTilt(); openMenu(); };
