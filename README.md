@@ -30,3 +30,8 @@ Spielstand und lokale Bestenliste liegen wie im Browser im `localStorage`, die O
 - `ios/TimosTurboRun.xcodeproj` in Xcode öffnen, oben das iPhone auswählen, ▶︎ drücken.
 - Bundle-ID `de.konsti.timosturborun`, Team `Y256T3J63G`, automatisches Signing.
 - Nach Änderungen am Spiel einfach in Xcode neu bauen.
+
+### TestFlight über Xcode Cloud
+
+Das Schema `TimosTurboRun` ist geteilt (`xcshareddata`), damit Xcode Cloud es findet. Die Web-Dateien werden beim Archivieren aus dem Repo-Hauptordner ins Bundle kopiert, dafür braucht es keine `ci_scripts`.
+Die Build-Nummer setzt Xcode Cloud selbst. Für ein neues TestFlight-Update mit neuer Versionsnummer `MARKETING_VERSION` im Projekt hochzählen.
