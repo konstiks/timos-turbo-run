@@ -81,7 +81,7 @@ ol.best li { display: flex; justify-content: space-between; gap: 8px; padding: 8
 ol.best li.me { background: #7a3e10; outline: 2px solid var(--accent); }
 ol.best li .n { flex: 1; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 ol.best li .s { color: var(--accent); }
-ol.best .empty { justify-content: center; color: var(--muted); }
+ol.best .empty { justify-content: center; color: var(--muted); line-height: 1.6; text-align: center; }
 
 .anzeige-wrap { display: flex; align-items: flex-end; gap: 8px; }
 .sit-wrap { position: relative; width: 36%; max-width: 150px; flex: none; }

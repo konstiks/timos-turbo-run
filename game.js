@@ -1459,11 +1459,53 @@ function sbFetch(path, opts) {
 }
 function loadOnline() {
   return sbFetch('ttr_scores?select=id,name,score&order=score.desc,created_at.asc&limit=10')
-    .then(rows => { online = Array.isArray(rows) ? rows : []; return online; })
+    .then(rows => { online = Array.isArray(rows) ? rows : []; store.set('onlineCache', online); return online; })
     .catch(() => { online = null; return null; });
 }
 const activeList = () => online || save.best;
-const qualifiesFor = sc => { const l = activeList(); return sc > 0 && (l.length < 10 || sc > l[l.length - 1].score); };
+const beats = (l, sc) => sc > 0 && (l.length < 10 || sc > l[l.length - 1].score);
+// Offline: auch fragen, wenn es für die zuletzt bekannte Online-Liste reichen würde
+const qualifiesFor = sc => beats(activeList(), sc) || (!online && beats(store.get('onlineCache', []), sc));
+
+// ---------- Offline-Einträge nachreichen ----------
+// Kann ein Eintrag nicht gesendet werden (z. B. Flugmodus), wird er gemerkt und später gesendet,
+// aber nur, wenn er dann immer noch in die Online-Top-10 passt.
+const pendingScores = () => store.get('pending', []);
+function queueScore(entry) {
+  const l = pendingScores();
+  l.push({ name: entry.name, score: entry.score, meter: entry.meter, kk: entry.kk, date: entry.date });
+  store.set('pending', l.slice(-20));
+}
+const isNetErr = e => !(e && /^HTTP 4/.test(e.message || '')); // 4xx = Eintrag ungültig, nicht erneut senden
+function postScore(entry) {
+  return sbFetch('ttr_scores?select=id', { method: 'POST', headers: { Prefer: 'return=representation' },
+    body: JSON.stringify({ name: entry.name, score: entry.score, meter: entry.meter, kroketten: entry.kk }) });
+}
+let flushing = false;
+function flushPending() {
+  if (flushing || !pendingScores().length) return Promise.resolve(false);
+  flushing = true;
+  return loadOnline().then(list => {
+    if (!list) return false; // immer noch offline
+    const todo = pendingScores().sort((a, b) => b.score - a.score);
+    const keep = []; let sent = false;
+    const cur = list.slice();
+    const next = i => {
+      if (i >= todo.length) return Promise.resolve();
+      const e = todo[i];
+      if (!beats(cur, e.score)) return next(i + 1); // reicht nicht mehr für die Bestenliste -> verwerfen
+      return postScore(e).then(() => {
+        sent = true;
+        cur.push({ name: e.name, score: e.score }); cur.sort((a, b) => b.score - a.score); cur.splice(10);
+      }, err => { if (isNetErr(err)) keep.push(e); }).then(() => next(i + 1));
+    };
+    return next(0).then(() => { store.set('pending', keep); return sent ? loadOnline().then(() => true) : false; });
+  }).catch(() => false).then(r => { flushing = false; return r; });
+}
+window.addEventListener('online', () => flushPending());
+document.addEventListener('visibilitychange', () => { if (!document.hidden) flushPending(); });
+setTimeout(() => flushPending(), 1500);
+let offlineNote = false;
 
 let lastEntry = null;
 function gameOver() {
@@ -1489,7 +1531,8 @@ function gameOver() {
     if (!q) fillBest($('overBest'));
   };
   decide();
-  loadOnline().then(() => { if (state === 'over' && !$('nameForm').dataset.sent) decide(); });
+  offlineNote = false;
+  flushPending().then(sent => sent || loadOnline()).then(() => { if (state === 'over' && !$('nameForm').dataset.sent) decide(); });
   delete $('nameForm').dataset.sent;
   show('scrOver');
 }
@@ -1509,18 +1552,19 @@ $('nameForm').addEventListener('submit', e => {
   $('nameForm').classList.add('hidden');
   $('overBest').classList.remove('hidden');
   fillBest($('overBest'));
-  sbFetch('ttr_scores?select=id', { method: 'POST', headers: { Prefer: 'return=representation' },
-    body: JSON.stringify({ name: entry.name, score: entry.score, meter: entry.meter, kroketten: entry.kk }) })
+  offlineNote = false;
+  postScore(entry)
     .then(rows => { markId = rows && rows[0] ? rows[0].id : entry; return loadOnline(); })
-    .catch(() => {})
+    .catch(err => { if (isNetErr(err)) { queueScore(entry); offlineNote = true; online = null; } })
     .then(() => fillBest($('overBest')));
 });
 function esc(s) { return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
 function fillBest(el) {
   const l = activeList();
   const head = '<li class="head">' + (online ? 'Online-Bestenliste (alle Spieler)' : 'Bestenliste (dieses Gerät)') + '</li>';
-  if (!l.length) { el.innerHTML = head + '<li class="empty">Noch keine Einträge. Lauf los!</li>'; return; }
-  el.innerHTML = head + l.map((b, i) => '<li class="' + ((markId !== null && (b === markId || b.id === markId)) ? 'me' : '') + '"><span>' + (i + 1) + '.</span><span class="n">' + esc(b.name) + '</span><span class="s">' + b.score + '</span></li>').join('');
+  const note = (offlineNote && el.id === 'overBest') ? '<li class="empty">Du bist gerade offline. Dein Eintrag wird online nachgereicht, sobald du wieder Netz hast, falls er dann noch für die Top 10 reicht.</li>' : '';
+  if (!l.length) { el.innerHTML = head + note + '<li class="empty">Noch keine Einträge. Lauf los!</li>'; return; }
+  el.innerHTML = head + note + l.map((b, i) => '<li class="' + ((markId !== null && (b === markId || b.id === markId)) ? 'me' : '') + '"><span>' + (i + 1) + '.</span><span class="n">' + esc(b.name) + '</span><span class="s">' + b.score + '</span></li>').join('');
 }
 
 const SHOP = [
@@ -1569,7 +1613,7 @@ setInterval(() => { if (!$('scrMenu').classList.contains('hidden')) $('heroWrap'
 $('overTimo').onclick = () => { audioUnlock(); timoBark('over'); };
 $('btnMenu').onclick = () => { state = 'menu'; run = null; openMenu(); };
 $('btnShop').onclick = () => { renderShop(); show('scrShop'); };
-$('btnBest').onclick = () => { markId = null; fillBest($('bestList')); show('scrBest'); loadOnline().then(() => fillBest($('bestList'))); };
+$('btnBest').onclick = () => { markId = null; fillBest($('bestList')); show('scrBest'); flushPending().then(sent => sent || loadOnline()).then(() => fillBest($('bestList'))); };
 $('btnHelp').onclick = () => { show('scrHelp'); };
 $('btnSound').onclick = () => { save.mute = !save.mute; persist(); audioUnlock(); openMenu(); };
 $('btnPause').onclick = e => { e.stopPropagation(); pauseGame(); };
